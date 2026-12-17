@@ -4,50 +4,77 @@ name: Build GhostLock APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Java 21
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
 
-      - name: Install Android SDK and NDK
+      - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses
           sdkmanager --install \
             "platforms;android-37" \
-            "build-tools;37.0.0" \
+            "build-tools;36.0.0" \
             "ndk;28.2.13676358"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      - name: Rust
+      - name: Configure NDK
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install Rust and Android target
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
-      - name: Install native build tools
-        run: sudo apt-get update && sudo apt-get install -y make
+      - name: Install Make
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make
 
-      - name: Build APK
+      - name: Build GhostLock
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon clean :app:assembleDebug
+          ./gradlew --no-daemon --stacktrace clean :app:assembleDebug
 
-      - name: Upload APK
+      - name: Verify APK
+        shell: bash
+        run: |
+          APK="$(find build/app/outputs/apk/debug \
+            -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "APK was not generated."
+            exit 1
+          fi
+          echo "Successfully generated: $APK"
+          ls -lh "$APK"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GhostLock-debug
+          name: GhostLock-debug-apk
           path: build/app/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 7
